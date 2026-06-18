@@ -1,0 +1,406 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>740. タートルグラフィクス L-system</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>body { font-family: system-ui, -apple-system, "Hiragino Sans", sans-serif; }</style>
+</head>
+<body class="bg-slate-900 text-slate-100 min-h-screen">
+<header class="border-b border-slate-700 px-6 py-4">
+  <h1 class="text-2xl font-bold text-emerald-400">740. タートルグラフィクス L-system</h1>
+  <p class="text-sm text-slate-400">古典 L-system 8 種（Lindenmayer 1968 公知）+ タートルグラフィクス</p>
+</header>
+<main class="px-4 py-4">
+  <div class="grid grid-cols-1 lg:grid-cols-[820px_1fr] gap-4 max-w-7xl mx-auto">
+    <section class="bg-slate-800 rounded-lg p-3">
+      <canvas id="canvas" width="800" height="800" class="bg-slate-950 border border-slate-700 rounded w-full" aria-label="Lシステム描画"></canvas>
+    </section>
+    <section class="bg-slate-800 rounded-lg p-4 space-y-3">
+      <div>
+        <label for="preset" class="block text-sm">プリセット（公知 L-system）</label>
+        <select id="preset" class="w-full bg-slate-700 rounded p-1" aria-label="プリセット選択">
+          <option value="0">Algae (Lindenmayer 1968)</option>
+          <option value="1">Koch Curve (90°)</option>
+          <option value="2">Sierpinski Triangle</option>
+          <option value="3">Plant (フラクタル木)</option>
+          <option value="4">Dragon Curve</option>
+          <option value="5">Hilbert Curve</option>
+          <option value="6">Peano Curve</option>
+          <option value="7">Gosper Curve</option>
+        </select>
+      </div>
+      <div>
+        <label for="iter" class="block text-sm">反復回数 n: <span id="iter-val">4</span></label>
+        <input type="range" id="iter" min="1" max="7" step="1" value="4" class="w-full" aria-label="反復回数">
+      </div>
+      <div>
+        <label for="angle" class="block text-sm">角度: <span id="angle-val">90</span>°</label>
+        <input type="range" id="angle" min="10" max="180" step="1" value="90" class="w-full" aria-label="角度">
+      </div>
+      <div>
+        <label for="len" class="block text-sm">基準長: <span id="len-val">10</span> px</label>
+        <input type="range" id="len" min="1" max="20" step="0.5" value="10" class="w-full" aria-label="基準長">
+      </div>
+      <div>
+        <label for="stroke" class="block text-sm">線幅: <span id="stroke-val">1.2</span> px</label>
+        <input type="range" id="stroke" min="0.3" max="3" step="0.1" value="1.2" class="w-full" aria-label="線幅">
+      </div>
+      <div>
+        <label for="palette" class="block text-sm">配色</label>
+        <select id="palette" class="w-full bg-slate-700 rounded p-1" aria-label="配色選択">
+          <option value="0">Emerald Growth</option>
+          <option value="1">Cyan Sky</option>
+          <option value="2">Magenta Bloom</option>
+          <option value="3">Amber Autumn</option>
+          <option value="4">Monochrome</option>
+          <option value="5">Rainbow Cycle</option>
+        </select>
+      </div>
+      <div class="flex flex-wrap gap-2">
+        <button id="render-btn" class="bg-emerald-600 hover:bg-emerald-500 px-3 py-1 rounded text-sm" aria-label="再描画">再描画</button>
+        <button id="png-btn" class="bg-emerald-700 hover:bg-emerald-600 px-3 py-1 rounded text-sm" aria-label="PNG出力">PNG 出力</button>
+        <button id="svg-btn" class="bg-emerald-700 hover:bg-emerald-600 px-3 py-1 rounded text-sm" aria-label="SVG出力">SVG 出力</button>
+      </div>
+      <div class="bg-slate-900 p-3 rounded text-xs space-y-1">
+        <div>展開文字列長 = <span id="strlen" class="text-emerald-300">-</span></div>
+        <div>描画ステップ数 = <span id="steps" class="text-emerald-300">-</span></div>
+        <div>規則: <span id="rules" class="text-emerald-300 text-[10px]"></span></div>
+      </div>
+      <div class="text-xs text-slate-400">
+        <p>F G = 前進＋線、+ = 左回転、− = 右回転、[ ] = 状態 push/pop</p>
+        <p>展開文字列が 500,000 を超えると安全のため上限で打切</p>
+      </div>
+    </section>
+  </div>
+</main>
+<footer class="px-6 py-3 text-xs text-slate-500 border-t border-slate-700 mt-4">
+  静的 SPA・Tailwind CDN のみ・外部送信ゼロ・localStorage 永続化
+</footer>
+<script>
+'use strict';
+(() => {
+  const canvas = document.getElementById('canvas');
+  const ctx = canvas.getContext('2d');
+  const W = canvas.width, H = canvas.height;
+  const LS_KEY = 'app740-lsys-';
+  const MAX_STRLEN = 500000;
+
+  // === Presets (public-domain L-system definitions) ===
+  const PRESETS = [
+    {
+      name: 'Algae', axiom: 'A', rules: {'A':'AB','B':'A'},
+      angle: 0, defaultIter: 4, drawChars: 'AB', startAngle: 0, len: 10,
+      desc: 'A→AB, B→A'
+    },
+    {
+      name: 'Koch Curve (90°)', axiom: 'F', rules: {'F':'F+F-F-F+F'},
+      angle: 90, defaultIter: 3, drawChars: 'F', startAngle: 0, len: 6,
+      desc: 'F→F+F-F-F+F, 90°'
+    },
+    {
+      name: 'Sierpinski Triangle', axiom: 'F-G-G', rules: {'F':'F-G+F+G-F','G':'GG'},
+      angle: 120, defaultIter: 5, drawChars: 'FG', startAngle: 0, len: 7,
+      desc: 'F→F-G+F+G-F, G→GG, 120°'
+    },
+    {
+      name: 'Plant', axiom: 'X', rules: {'X':'F+[[X]-X]-F[-FX]+X','F':'FF'},
+      angle: 25, defaultIter: 5, drawChars: 'F', startAngle: -90, len: 4,
+      desc: 'X→F+[[X]-X]-F[-FX]+X, F→FF, 25°'
+    },
+    {
+      name: 'Dragon Curve', axiom: 'FX', rules: {'X':'X+YF+','Y':'-FX-Y'},
+      angle: 90, defaultIter: 10, drawChars: 'F', startAngle: 0, len: 6,
+      desc: 'X→X+YF+, Y→-FX-Y, 90°'
+    },
+    {
+      name: 'Hilbert Curve', axiom: 'A', rules: {'A':'-BF+AFA+FB-','B':'+AF-BFB-FA+'},
+      angle: 90, defaultIter: 5, drawChars: 'F', startAngle: 0, len: 8,
+      desc: 'A→-BF+AFA+FB-, B→+AF-BFB-FA+, 90°'
+    },
+    {
+      name: 'Peano Curve', axiom: 'X', rules: {'X':'XFYFX+F+YFXFY-F-XFYFX','Y':'YFXFY-F-XFYFX+F+YFXFY'},
+      angle: 90, defaultIter: 3, drawChars: 'F', startAngle: 0, len: 8,
+      desc: 'X→XFYFX+F+YFXFY-F-XFYFX, …, 90°'
+    },
+    {
+      name: 'Gosper Curve', axiom: 'A', rules: {'A':'A-B--B+A++AA+B-','B':'+A-BB--B-A++A+B'},
+      angle: 60, defaultIter: 4, drawChars: 'AB', startAngle: 0, len: 8,
+      desc: 'A→A-B--B+A++AA+B-, B→+A-BB--B-A++A+B, 60°'
+    }
+  ];
+
+  const state = {
+    preset: 0, iter: 4, angle: 90, len: 10, stroke: 1.2, palette: 0
+  };
+
+  function expand(preset, iter) {
+    let s = preset.axiom;
+    for (let k = 0; k < iter; k++) {
+      let out = '';
+      let truncated = false;
+      for (let i = 0; i < s.length; i++) {
+        const c = s[i];
+        out += (preset.rules[c] !== undefined) ? preset.rules[c] : c;
+        if (out.length > MAX_STRLEN) {
+          truncated = true;
+          break;
+        }
+      }
+      s = out;
+      if (truncated) break;
+    }
+    return s;
+  }
+
+  function hsl(h, s, l) {
+    return `hsl(${((h%360)+360)%360}, ${s*100}%, ${l*100}%)`;
+  }
+  function colorAt(t, mode) {
+    if (mode === 0) return hsl(120 + t*60, 0.7, 0.4 + t*0.2);
+    if (mode === 1) return hsl(190 + t*30, 0.75, 0.55);
+    if (mode === 2) return hsl(300 + t*40, 0.8, 0.55);
+    if (mode === 3) return hsl(30 - t*15, 0.85, 0.55);
+    if (mode === 4) return `rgba(226, 232, 240, ${0.5 + t*0.5})`;
+    return hsl(t*360, 0.8, 0.6);
+  }
+
+  // Compute bounds + draw via turtle
+  function turtleRun(str, angle, len, startAngle, drawChars, callback) {
+    let x = 0, y = 0, ang = startAngle * Math.PI / 180;
+    const angRad = angle * Math.PI / 180;
+    const stack = [];
+    let steps = 0;
+    for (let i = 0; i < str.length; i++) {
+      const c = str[i];
+      if (drawChars.indexOf(c) !== -1) {
+        const nx = x + Math.cos(ang) * len;
+        const ny = y + Math.sin(ang) * len;
+        callback('line', x, y, nx, ny, i);
+        x = nx; y = ny; steps++;
+      } else if (c === 'F' || c === 'G') {
+        // 'f' or 'g' move without draw — but in our presets uppercase are draw-or-rule chars handled above
+        const nx = x + Math.cos(ang) * len;
+        const ny = y + Math.sin(ang) * len;
+        callback('move', x, y, nx, ny, i);
+        x = nx; y = ny;
+      } else if (c === '+') {
+        ang += angRad;
+      } else if (c === '-') {
+        ang -= angRad;
+      } else if (c === '[') {
+        stack.push([x, y, ang]);
+      } else if (c === ']') {
+        const s = stack.pop();
+        if (s) { x = s[0]; y = s[1]; ang = s[2]; }
+      }
+      // other chars (A, B, X, Y not in drawChars) = no-op
+    }
+    return steps;
+  }
+
+  function computeBounds(str, angle, len, startAngle, drawChars) {
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    turtleRun(str, angle, len, startAngle, drawChars, (kind, x, y, nx, ny) => {
+      if (x < minX) minX = x;
+      if (y < minY) minY = y;
+      if (x > maxX) maxX = x;
+      if (y > maxY) maxY = y;
+      if (nx < minX) minX = nx;
+      if (ny < minY) minY = ny;
+      if (nx > maxX) maxX = nx;
+      if (ny > maxY) maxY = ny;
+    });
+    return { minX, minY, maxX, maxY };
+  }
+
+  function render() {
+    const preset = PRESETS[state.preset];
+    const str = expand(preset, state.iter);
+    const b = computeBounds(str, state.angle, state.len, preset.startAngle, preset.drawChars);
+
+    const margin = 30;
+    const dw = b.maxX - b.minX || 1;
+    const dh = b.maxY - b.minY || 1;
+    const scale = Math.min((W - margin*2) / dw, (H - margin*2) / dh);
+    const ox = margin - b.minX * scale + ((W - margin*2) - dw*scale)/2;
+    const oy = margin - b.minY * scale + ((H - margin*2) - dh*scale)/2;
+
+    ctx.fillStyle = '#020617';
+    ctx.fillRect(0, 0, W, H);
+    ctx.lineWidth = state.stroke;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    let steps = 0;
+    let lastColorIdx = -1;
+    const totalLen = str.length;
+    // Batch by ~200 color chunks
+    const chunkSize = Math.max(1, Math.floor(totalLen / 200));
+    ctx.beginPath();
+    turtleRun(str, state.angle, state.len, PRESETS[state.preset].startAngle, preset.drawChars, (kind, x, y, nx, ny, idx) => {
+      const sx = x * scale + ox;
+      const sy = y * scale + oy;
+      const ex = nx * scale + ox;
+      const ey = ny * scale + oy;
+      const colorIdx = Math.floor(idx / chunkSize);
+      if (colorIdx !== lastColorIdx) {
+        if (lastColorIdx !== -1) ctx.stroke();
+        ctx.beginPath();
+        ctx.strokeStyle = colorAt(idx / Math.max(1, totalLen), state.palette);
+        lastColorIdx = colorIdx;
+      }
+      if (kind === 'line') {
+        ctx.moveTo(sx, sy);
+        ctx.lineTo(ex, ey);
+        steps++;
+      }
+    });
+    ctx.stroke();
+
+    document.getElementById('strlen').textContent = str.length.toLocaleString() + (str.length >= MAX_STRLEN ? ' (上限)' : '');
+    document.getElementById('steps').textContent = steps.toLocaleString();
+    document.getElementById('rules').textContent = preset.desc;
+  }
+
+  function buildSVG() {
+    const preset = PRESETS[state.preset];
+    const str = expand(preset, state.iter);
+    const b = computeBounds(str, state.angle, state.len, preset.startAngle, preset.drawChars);
+    const margin = 30;
+    const dw = b.maxX - b.minX || 1;
+    const dh = b.maxY - b.minY || 1;
+    const scale = Math.min((W - margin*2) / dw, (H - margin*2) / dh);
+    const ox = margin - b.minX * scale + ((W - margin*2) - dw*scale)/2;
+    const oy = margin - b.minY * scale + ((H - margin*2) - dh*scale)/2;
+
+    const totalLen = str.length;
+    const chunkSize = Math.max(1, Math.floor(totalLen / 200));
+    let paths = '';
+    let cur = '';
+    let lastColorIdx = -1;
+    let lastColor = '';
+    turtleRun(str, state.angle, state.len, preset.startAngle, preset.drawChars, (kind, x, y, nx, ny, idx) => {
+      const sx = (x * scale + ox).toFixed(2);
+      const sy = (y * scale + oy).toFixed(2);
+      const ex = (nx * scale + ox).toFixed(2);
+      const ey = (ny * scale + oy).toFixed(2);
+      const colorIdx = Math.floor(idx / chunkSize);
+      if (colorIdx !== lastColorIdx) {
+        if (cur) paths += `<path d="${cur}" stroke="${lastColor}" stroke-width="${state.stroke}" fill="none" stroke-linecap="round" stroke-linejoin="round"/>`;
+        cur = '';
+        lastColor = colorAt(idx / Math.max(1, totalLen), state.palette);
+        lastColorIdx = colorIdx;
+      }
+      if (kind === 'line') {
+        cur += `M ${sx} ${sy} L ${ex} ${ey} `;
+      }
+    });
+    if (cur) paths += `<path d="${cur}" stroke="${lastColor}" stroke-width="${state.stroke}" fill="none" stroke-linecap="round" stroke-linejoin="round"/>`;
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}"><rect width="${W}" height="${H}" fill="#020617"/>${paths}</svg>`;
+  }
+
+  // === Controls ===
+  function setControlsFromPreset() {
+    const p = PRESETS[state.preset];
+    state.angle = p.angle || state.angle;
+    state.len = p.len;
+    state.iter = p.defaultIter;
+    document.getElementById('angle').value = state.angle;
+    document.getElementById('angle-val').textContent = state.angle;
+    document.getElementById('len').value = state.len;
+    document.getElementById('len-val').textContent = state.len;
+    document.getElementById('iter').value = state.iter;
+    document.getElementById('iter-val').textContent = state.iter;
+  }
+
+  document.getElementById('preset').addEventListener('change', e => {
+    state.preset = parseInt(e.target.value);
+    setControlsFromPreset();
+    save();
+    render();
+  });
+
+  const iterEl = document.getElementById('iter');
+  iterEl.addEventListener('input', () => {
+    state.iter = parseInt(iterEl.value);
+    document.getElementById('iter-val').textContent = state.iter;
+    save();
+    render();
+  });
+
+  const angleEl = document.getElementById('angle');
+  angleEl.addEventListener('input', () => {
+    state.angle = parseInt(angleEl.value);
+    document.getElementById('angle-val').textContent = state.angle;
+    render();
+  });
+
+  const lenEl = document.getElementById('len');
+  lenEl.addEventListener('input', () => {
+    state.len = parseFloat(lenEl.value);
+    document.getElementById('len-val').textContent = state.len;
+    render();
+  });
+
+  const strokeEl = document.getElementById('stroke');
+  strokeEl.addEventListener('input', () => {
+    state.stroke = parseFloat(strokeEl.value);
+    document.getElementById('stroke-val').textContent = state.stroke.toFixed(1);
+    render();
+  });
+
+  document.getElementById('palette').addEventListener('change', e => {
+    state.palette = parseInt(e.target.value);
+    save();
+    render();
+  });
+
+  document.getElementById('render-btn').addEventListener('click', render);
+
+  document.getElementById('png-btn').addEventListener('click', () => {
+    const a = document.createElement('a');
+    a.download = `lsys-${PRESETS[state.preset].name.replace(/\s+/g,'-')}-n${state.iter}.png`;
+    a.href = canvas.toDataURL('image/png');
+    a.click();
+  });
+
+  document.getElementById('svg-btn').addEventListener('click', () => {
+    const svg = buildSVG();
+    const blob = new Blob([svg], {type: 'image/svg+xml'});
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.download = `lsys-${PRESETS[state.preset].name.replace(/\s+/g,'-')}-n${state.iter}.svg`;
+    a.href = url;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  });
+
+  function save() {
+    localStorage.setItem(LS_KEY + 'preset', state.preset);
+    localStorage.setItem(LS_KEY + 'iter', state.iter);
+    localStorage.setItem(LS_KEY + 'palette', state.palette);
+  }
+  function load() {
+    const p = localStorage.getItem(LS_KEY + 'preset');
+    if (p !== null) {
+      state.preset = parseInt(p);
+      document.getElementById('preset').value = state.preset;
+    }
+    setControlsFromPreset();
+    const it = localStorage.getItem(LS_KEY + 'iter');
+    if (it !== null) {
+      state.iter = parseInt(it);
+      document.getElementById('iter').value = state.iter;
+      document.getElementById('iter-val').textContent = state.iter;
+    }
+    const pal = localStorage.getItem(LS_KEY + 'palette');
+    if (pal !== null) { state.palette = parseInt(pal); document.getElementById('palette').value = state.palette; }
+  }
+  load();
+  render();
+})();
+</script>
+</body>
+</html>
